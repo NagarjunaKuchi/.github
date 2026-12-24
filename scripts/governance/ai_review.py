@@ -37,6 +37,20 @@ def ask(model, diff):
         return json.loads(json.load(response)["message"]["content"])
 
 
+def render(model, reviewed, skipped, summary, findings):
+    count = f"{len(findings)} point(s) to check" if findings else "no problems to report"
+    out = [MARKER, f"<details><summary>\U0001f916 <b>AI review</b> (advice only, does not affect the result): "
+                   f"{count}</summary>", "",
+           f"Model {model} reviewed {reviewed} file(s), skipped {skipped}. It can be wrong; check each point."]
+    if summary:
+        out += ["", summary]
+    if findings:
+        out += ["", "| File | Code | Issue | Suggestion |", "|---|---|---|---|"]
+        out += ["| " + " | ".join(clean(f.get(k, "")) for k in ("file", "quote", "issue", "suggestion")) + " |"
+                for f in findings]
+    return out + ["", "</details>"]
+
+
 def main():
     repo, number, model = os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"]), os.environ["MODEL"]
     patches, diff, skipped = {}, "", 0
@@ -47,18 +61,11 @@ def main():
             continue
         patches[f["filename"]] = f["patch"]
         diff += piece
-    out = [MARKER, "## AI review (advisory, does not affect the result)", "",
-           f"Model {model} reviewed {len(patches)} file(s), skipped {skipped}. It can be wrong."]
+    summary, findings = "", []
     if patches:
         answer = ask(model, diff)
-        out += ["", clean(answer.get("summary", ""))]
-        findings = verified(answer.get("findings"), patches)
-        if findings:
-            out += ["", "| File | Code | Issue | Suggestion |", "|---|---|---|---|"]
-            out += ["| " + " | ".join(clean(f.get(k, "")) for k in ("file", "quote", "issue", "suggestion")) + " |"
-                    for f in findings]
-        else:
-            out += ["", "No problems to report."]
+        summary, findings = clean(answer.get("summary", "")), verified(answer.get("findings"), patches)
+    out = render(model, len(patches), skipped, summary, findings)
     text = "\n".join(out) + "\n"
     print(text)
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
