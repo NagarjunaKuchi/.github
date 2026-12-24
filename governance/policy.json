@@ -1,0 +1,14 @@
+{
+  "weights": {"BRANCHING": 10, "TRACEABILITY": 15, "PR_DESCRIPTION": 15, "PR_SIZE": 10,
+              "COMMIT_HYGIENE": 10, "REVIEW": 15, "CI": 15, "AI_GOVERNANCE": 10},
+  "passScore": 90,
+  "conditionalScore": 75,
+  "branchPattern": "^(feature|bugfix|hotfix)/([A-Z][A-Z0-9]+-[0-9]+)-[a-z0-9]+(?:-[a-z0-9]+)*$",
+  "branchMaxAgeDays": {"feature": 5, "bugfix": 3, "hotfix": 1},
+  "maxFiles": 10,
+  "maxLines": 400,
+  "sizeExclusions": ["*/generated/*"],
+  "requiredSections": ["What", "Why", "Implementation", "How to test", "Acceptance criteria", "Evidence"],
+  "reviewers": ["Nagarjunakuchi88"],
+  "mandatoryChecks": ["build", "unit-tests", "lint", "dependency-scan", "secret-scan"]
+}

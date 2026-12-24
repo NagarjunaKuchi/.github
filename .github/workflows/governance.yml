@@ -1,0 +1,214 @@
+# Shared governance for every repository that calls it. Job names end up as "<caller job> / <name>".
+name: Shared governance
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  MVN_FLAGS: -B -ntp
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: mvn $MVN_FLAGS -DskipTests package
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - run: mvn $MVN_FLAGS verify
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          path: .governance
+          persist-credentials: false
+      - name: Fetch Checkstyle from Maven Central
+        run: |
+          mkdir -p "$RUNNER_TEMP/cs"
+          cat > "$RUNNER_TEMP/cs/pom.xml" <<'POM'
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>ci</groupId><artifactId>checkstyle</artifactId><version>1</version>
+            <dependencies>
+              <dependency><groupId>com.puppycrawl.tools</groupId><artifactId>checkstyle</artifactId><version>10.26.1</version></dependency>
+            </dependencies>
+          </project>
+          POM
+          mvn -B -ntp -q -f "$RUNNER_TEMP/cs/pom.xml" dependency:copy-dependencies -DoutputDirectory="$RUNNER_TEMP/cs/lib"
+      - name: Check the changed Java files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git diff -z --name-only --diff-filter=AMR "$BASE_SHA...$HEAD_SHA" -- '*.java' > "$RUNNER_TEMP/changed"
+          if [ ! -s "$RUNNER_TEMP/changed" ]; then echo "No Java files changed"; exit 0; fi
+          xargs -0 java -cp "$RUNNER_TEMP/cs/lib/*" com.puppycrawl.tools.checkstyle.Main -c .governance/governance/checkstyle.xml < "$RUNNER_TEMP/changed"
+
+  dependency-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Scan the dependencies
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- '*pom.xml'; then
+            echo "No pom.xml changed, so this pull request adds no dependency"; exit 0
+          fi
+          GOBIN="$RUNNER_TEMP/bin" GOTOOLCHAIN=auto go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.0
+          mvn $MVN_FLAGS -q -DskipTests package org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom -DoutputFormat=json
+          # Exit code 0 means nothing found. Anything else, including a failed scan, fails the job.
+          "$RUNNER_TEMP/bin/osv-scanner" scan source -L target/bom.json
+
+  secret-scan:          # the job name is the check name that the policy expects
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Gitleaks 8.30.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz" | sha256sum -c -
+          tar xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+      - name: Scan the new commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$BASE_SHA..$HEAD_SHA" .'
+
+  gate-1:
+    needs: [build, unit-tests, lint, dependency-scan, secret-scan]
+    # always(): a skipped required check counts as passed, so this must run when CI fails.
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      title_failed: ${{ steps.gate.outputs.title_failed }}
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      # The target branch (for the branching document), then the rules and policy from the shared repository.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          path: .governance
+          persist-credentials: false
+      - id: gate
+        run: python3 .governance/scripts/governance/gate.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+
+  ai-review:              # advisory: do not add this to the required checks
+    needs: [gate-1]
+    if: always() && needs.gate-1.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      MODEL: qwen2.5-coder:7b
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          path: .governance
+          persist-credentials: false
+      - name: Start Ollama and fetch the model
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.25
+          for i in $(seq 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 2; done
+          docker exec ollama ollama pull "$MODEL"
+      - run: python3 .governance/scripts/governance/ai_review.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+
+  title-suggestion:       # advisory: do not add this to the required checks
+    needs: [gate-1]
+    if: always() && github.event_name == 'pull_request' && needs.gate-1.outputs.title_failed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      MODEL: qwen2.5-coder:7b
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          path: .governance
+          persist-credentials: false
+      - name: Start Ollama and fetch the model
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.25
+          for i in $(seq 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 2; done
+          docker exec ollama ollama pull "$MODEL"
+      - run: python3 .governance/scripts/governance/suggest_title.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}

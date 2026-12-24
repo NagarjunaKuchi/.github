@@ -1,0 +1,30 @@
+# Separate from the governance workflow on purpose: a review must not rerun, or skip, the required jobs.
+name: Shared early review guard
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  dismiss:
+    if: github.event.review.state == 'approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          persist-credentials: false
+      - run: python3 scripts/governance/dismiss_early.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ID: ${{ github.event.review.id }}
+          REVIEW_SHA: ${{ github.event.review.commit_id }}
