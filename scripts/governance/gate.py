@@ -161,7 +161,7 @@ NAMES = {"branch.name": "Branch name", "branch.age": "Branch age", "branch.strat
          "description.sections": "PR description", "size.limit": "PR size", "commit.pr-title": "PR title format",
          "commit.title-matches-change": "Title matches the change", "commit.squash": "Squash merge",
          "ci.build": "Build", "ci.unit-tests": "Unit tests", "ci.lint": "Lint",
-         "ci.dependency-scan": "Dependency scan", "ci.secret-scan": "Secret scan", "ai.disclosure": "AI use declared"}
+         "ci.dependency-scan": "Dependency scan", "ci.secret-scan": "Secret scan", "ci.sonar": "SonarQube", "ai.disclosure": "AI use declared"}
 CRITERIA = {"BRANCHING": "Branching", "TRACEABILITY": "Traceability", "PR_DESCRIPTION": "PR description",
             "PR_SIZE": "PR size", "COMMIT_HYGIENE": "Commit hygiene", "REVIEW": "Review", "CI": "CI",
             "AI_GOVERNANCE": "AI governance"}
@@ -323,9 +323,16 @@ def close_suggestion(repo, number):
         print(f"Could not update the title suggestion: {e}")
 
 
+def with_optional_checks(policy, sonar_enabled):
+    """SonarQube is mandatory only in repositories that switched it on."""
+    if sonar_enabled != "true":
+        return policy
+    return {**policy, "mandatoryChecks": policy["mandatoryChecks"] + ["sonar"]}
+
+
 def main():
     with open(ROOT / "governance" / "policy.json") as f:
-        policy = json.load(f)
+        policy = with_optional_checks(json.load(f), os.environ.get("SONAR_ENABLED"))
     repo, number = os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"])
     pr = load(repo, number, policy)
     findings = evaluate(pr, policy, datetime.now(timezone.utc))
