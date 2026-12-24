@@ -3,6 +3,9 @@ name: Shared governance
 
 on:
   workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -126,8 +129,39 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$BASE_SHA..$HEAD_SHA" .'
 
+  sonar:
+    # Off until the calling repository sets the variable SONAR_ENABLED to true.
+    if: vars.SONAR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Test with coverage      # no token in this step
+        run: >-
+          mvn $MVN_FLAGS org.jacoco:jacoco-maven-plugin:0.8.16:prepare-agent verify
+          org.jacoco:jacoco-maven-plugin:0.8.16:report
+      - name: Analyse and wait for the quality gate
+        run: >-
+          mvn $MVN_FLAGS org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
+          -Dsonar.host.url="$SONAR_HOST_URL" -Dsonar.projectKey="$SONAR_PROJECT_KEY"
+          ${SONAR_ORGANIZATION:+-Dsonar.organization="$SONAR_ORGANIZATION"}
+          -Dsonar.qualitygate.wait=true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
+
   gate-1:
-    needs: [build, unit-tests, lint, dependency-scan, secret-scan]
+    needs: [build, unit-tests, lint, dependency-scan, secret-scan, sonar]
     # always(): a skipped required check counts as passed, so this must run when CI fails.
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -156,6 +190,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           NEEDS_JSON: ${{ toJSON(needs) }}
+          SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
 
   ai-review:              # advisory: do not add this to the required checks
     needs: [gate-1]
