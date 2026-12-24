@@ -107,7 +107,8 @@ def evaluate(pr, policy, now):
     lines = sum(f["lines"] for f in files)
     small = len(files) <= policy["maxFiles"] and lines <= policy["maxLines"]
     twice = len(files) > 2 * policy["maxFiles"] or lines > 2 * policy["maxLines"]
-    check("PR_SIZE", "size.limit", small, 1 if twice else 0.5, f"{len(files)} files, {lines} lines", "Split it")
+    check("PR_SIZE", "size.limit", small, 1 if twice else 0.5, f"{lines} lines (limit {policy['maxLines']}), {len(files)} file(s) (limit {policy['maxFiles']})",
+          "Split into smaller pull requests")
 
     title_ok, related = title_rules(pr["title"], ticket, pr["commits"], pr["files"])
     check("COMMIT_HYGIENE", "commit.pr-title", title_ok, 0.5, f"Title: {pr['title']}",
@@ -154,15 +155,81 @@ def clean(text):
     return text
 
 
-def report(number, decision, score, findings):
-    out = [MARKER, f"## Gate 1: {decision} {round(score)}/100", "",
-           f"Pull request #{number}. Fixed rules decide this result."]
+NAMES = {"branch.name": "Branch name", "branch.age": "Branch age", "branch.strategy-doc": "Branching document",
+         "branch.protection": "Branch protection", "ticket.reference": "Ticket reference",
+         "ticket.exists": "Ticket exists", "ticket.commits": "Ticket in commits",
+         "description.sections": "PR description", "size.limit": "PR size", "commit.pr-title": "PR title format",
+         "commit.title-matches-change": "Title matches the change", "commit.squash": "Squash merge",
+         "ci.build": "Build", "ci.unit-tests": "Unit tests", "ci.lint": "Lint",
+         "ci.dependency-scan": "Dependency scan", "ci.secret-scan": "Secret scan", "ai.disclosure": "AI use declared"}
+CRITERIA = {"BRANCHING": "Branching", "TRACEABILITY": "Traceability", "PR_DESCRIPTION": "PR description",
+            "PR_SIZE": "PR size", "COMMIT_HYGIENE": "Commit hygiene", "REVIEW": "Review", "CI": "CI",
+            "AI_GOVERNANCE": "AI governance"}
+
+
+def bar(value, limit, cells=10):
+    filled = min(cells, round(cells * value / limit)) if limit else 0
+    return "\u2588" * filled + "\u2591" * (cells - filled)
+
+
+def report(number, decision, score, findings, pr, policy, run_url=""):
     failed = [f for f in findings if not f[2]]
+    passed = [f for f in findings if f[2]]
+    ok = decision != "FAIL"
+    out = [MARKER, f"## {'\u2705' if ok else '\u274c'} Gate 1: {decision} \u00b7 {round(score)}/100", ""]
+    if ok:
+        out += ["> [!TIP]", "> **All automatic checks passed.** This pull request is ready for human review."]
+    else:
+        count = f"{len(failed)} item{'s' if len(failed) != 1 else ''}"
+        out += ["> [!CAUTION]", f"> **{count} to fix before review can start.** "
+                "Push a fix or edit the pull request; it is checked again automatically."]
+
+    out += ["", "| \u2460 Automatic checks | \u2461 Human review | \u2462 Merge |", "|:---:|:---:|:---:|",
+            "| \u2705 Passed | \U0001f464 Needs approval | \U0001f512 After approval |" if ok else
+            "| \u274c Failed | \u23f8\ufe0f Not started | \U0001f512 Locked |"]
+
     if failed:
-        out += ["", "| Rule | Reason | How to fix |", "|---|---|---|"]
-        out += [f"| `{f[1]}` | {clean(f[4])} | {clean(f[5])} |" for f in failed]
-    out += ["", "**Passed:** " + ", ".join(f"`{f[1]}`" for f in findings if f[2]),
-            "", "Gate 2 is the human approval, enforced by the branch ruleset after this check."]
+        out += ["", "### \U0001f527 Fix these", "", "| Check | What we found | How to fix |", "|---|---|---|"]
+        for f in failed:
+            fix = clean(f[5])
+            if f[1].startswith("ci.") and run_url:
+                fix += f" ([view log]({run_url}))"
+            if f[1] in ("commit.pr-title", "commit.title-matches-change"):
+                fix += ". A suggested title follows in a separate comment"
+            out.append(f"| **{NAMES.get(f[1], f[1])}** | {clean(f[4])} | {fix} |")
+
+    ci = [f for f in findings if f[1].startswith("ci.")]
+    if ci:
+        out += ["", "### \u2699\ufe0f Pipeline", "",
+                "| " + " | ".join(NAMES.get(f[1], f[1]) for f in ci) + " |", "|" + ":---:|" * len(ci),
+                "| " + " | ".join("\u2705" if f[2] else "\u274c" for f in ci) + " |"]
+        if run_url:
+            out += ["", f"[Open the pipeline run]({run_url})"]
+
+    files = [f for f in pr["files"] if not any(fnmatch(f["path"], g) for g in policy["sizeExclusions"])]
+    lines = sum(f["lines"] for f in files)
+    ticket = re.match(policy["branchPattern"], pr["branch"])
+    ticket = ticket.group(2) if ticket else ""
+    link = f"#{int(ticket[3:])} ({pr['ticket_state']})" if ticket.startswith("GH-") else clean(ticket or "none")
+    out += ["", "### \U0001f4cb At a glance", "", "| | |", "|---|---|",
+            f"| **Branch** | <code>{clean(pr['branch'])}</code> \u2192 <code>{clean(pr.get('base', 'main'))}</code> |",
+            f"| **Ticket** | {link} |",
+            f"| **Files changed** | {bar(len(files), policy['maxFiles'])} {len(files)} of {policy['maxFiles']} |",
+            f"| **Lines changed** | {bar(lines, policy['maxLines'])} {lines} of {policy['maxLines']} |"]
+
+    out += ["", "<details><summary><b>Score by criterion</b></summary>", "",
+            "| Criterion | Result | Points |", "|---|---|---|"]
+    for key, weight in policy["weights"].items():
+        if key == "REVIEW":
+            out.append(f"| {CRITERIA[key]} | \u23f3 At Gate 2 | counted in full here |")
+            continue
+        lost = min(1.0, sum(f[3] for f in findings if f[0] == key))
+        out.append(f"| {CRITERIA.get(key, key)} | {'\u2705' if not lost else '\u274c'} "
+                   f"{bar(1 - lost, 1)} | {weight * (1 - lost):g} of {weight} |")
+    out += ["", "</details>", "", f"<details><summary><b>{len(passed)} checks passed</b></summary>", ""]
+    out += [f"- \u2705 **{NAMES.get(f[1], f[1])}**: {clean(f[4])}" for f in passed]
+    out += ["", "</details>", "",
+            f"<sub>Pull request #{number} \u00b7 decided by fixed rules, not by AI</sub>"]
     return "\n".join(out) + "\n"
 
 
@@ -208,7 +275,7 @@ def load(repo, number, policy):
     pull_rules = [r.get("parameters", {}) for r in rules if r["type"] == "pull_request"]
     checks = {name: r["result"] for name, r in json.loads(os.environ["NEEDS_JSON"]).items()}
     return {"branch": pr["head"]["ref"], "title": pr["title"], "body": pr["body"], "commits": commits,
-            "files": files, "ticket_state": ticket_state, "checks": checks,
+            "files": files, "base": base, "ticket_state": ticket_state, "checks": checks,
             # The workflow checks out the target branch, so this is the target's copy.
             "strategy_doc": os.path.isfile("docs/BRANCHING.md"),
             "protected": bool(pull_rules) and any(r["type"] == "required_status_checks" for r in rules),
@@ -263,7 +330,9 @@ def main():
     pr = load(repo, number, policy)
     findings = evaluate(pr, policy, datetime.now(timezone.utc))
     decision, score = decide(findings, policy, pr["branch"])
-    text = report(number, decision, score, findings)
+    run = os.environ.get("GITHUB_RUN_ID")
+    run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run}" if run else ""
+    text = report(number, decision, score, findings, pr, policy, run_url)
     print(text)
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
         f.write(text)

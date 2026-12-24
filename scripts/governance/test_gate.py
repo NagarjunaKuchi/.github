@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from ai_review import verified
 from dismiss_early import gate_passed
-from gate import clean, decide, evaluate
+from gate import clean, decide, evaluate, report
 from suggest_title import build, fallback
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -70,6 +70,20 @@ class GateTest(unittest.TestCase):
         names, _ = failed(good(checks={"build": "cancelled"}))
         self.assertIn("ci.build", names)
         self.assertIn("ci.lint", names)
+
+    def test_report_shows_what_to_fix_and_the_next_step(self):
+        def render(pr):
+            findings = evaluate(pr, POLICY, NOW)
+            return report(7, *decide(findings, POLICY, pr["branch"]), findings, pr, POLICY, "https://run")
+
+        passing = render(good())
+        self.assertIn("ready for human review", passing)
+        self.assertNotIn("Fix these", passing)
+        failing = render(good(title="feat(GH-1): increase database timeout",
+                              checks={**good()["checks"], "lint": "failure"}))
+        for text in ("2 items to fix", "Title matches the change", "([view log](https://run))", "Not started"):
+            self.assertIn(text, failing)
+        self.assertNotIn("@someone", render(good(title="@someone")))
 
     def test_report_text_cannot_mention_or_add_markup(self):
         self.assertNotIn("@", clean("@someone <b>|"))
