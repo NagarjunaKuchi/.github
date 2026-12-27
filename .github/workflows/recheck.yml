@@ -1,0 +1,30 @@
+name: Shared recheck command
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  recheck:
+    # Only people with a role on the repository can start a run.
+    if: >-
+      github.event.issue.pull_request && startsWith(github.event.comment.body, '/recheck') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          persist-credentials: false
+      - run: python3 scripts/governance/recheck.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}

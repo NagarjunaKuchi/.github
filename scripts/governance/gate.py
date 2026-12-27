@@ -8,16 +8,21 @@ import pathlib
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from fnmatch import fnmatch
+
+from comment import block, set_block
 
 MARKER = "<!-- governance-gate-1 -->"
 COMMON = {"add", "added", "adds", "and", "are", "change", "changed", "changes", "code", "file", "files", "fix",
           "fixed", "fixes", "for", "from", "into", "java", "main", "new", "not", "src", "test", "tests", "that",
           "the", "this", "update", "updated", "updates", "use", "with"}
 TYPES = "feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert"
-SUGGESTION = "<!-- governance-title-suggestion -->"
+GUIDE = "https://github.com/NagarjunaKuchi/.github/blob/main/docs/FIXING.md"
+LABELS = {"gate: passed": "0e8a16", "gate: failed": "d73a4a", "review: approved": "1d76db",
+          "review: changes requested": "fbca04"}
 # The policy sits beside the scripts in the shared repository, not in the repository being checked.
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -149,7 +154,7 @@ def decide(findings, policy, branch):
 def clean(text):
     """Stops pull request text from adding mentions, links or markup to the report."""
     text = " ".join(str(text).split())[:300]
-    for a, b in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "&#124;"), ("@", "&#64;"),
+    for a, b in (("&", "&amp;"), ("::", "&#58;&#58;"), ("<", "&lt;"), (">", "&gt;"), ("|", "&#124;"), ("@", "&#64;"),
                  ("[", "&#91;"), ("]", "&#93;"), ("`", "&#96;"), ("*", "&#42;")):
         text = text.replace(a, b)
     return text
@@ -172,7 +177,35 @@ def bar(value, limit, cells=10):
     return "\u2588" * filled + "\u2591" * (cells - filled)
 
 
-def report(number, decision, score, findings, pr, policy, run_url=""):
+def review_state(reviews, head):
+    """'changes', 'approved' or 'waiting', from each reviewer's latest decision on the newest commit."""
+    latest = {}
+    for r in reviews:
+        if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and r["commit_id"] == head:
+            latest[r["user"]["login"]] = r["state"]
+    if "CHANGES_REQUESTED" in latest.values():
+        return "changes"
+    return "approved" if "APPROVED" in latest.values() else "waiting"
+
+
+def stages(ok, review):
+    if not ok:
+        row = "| \u274c Failed | \u23f8\ufe0f Not started | \U0001f512 Locked |"
+    elif review == "approved":
+        row = "| \u2705 Passed | \u2705 Approved | \U0001f7e2 See the merge box |"
+    elif review == "changes":
+        row = "| \u2705 Passed | \u270b Changes requested | \U0001f512 Locked |"
+    else:
+        row = "| \u2705 Passed | \U0001f464 Needs approval | \U0001f512 After approval |"
+    return "\n".join(["| \u2460 Automatic checks | \u2461 Human review | \u2462 Merge |",
+                      "|:---:|:---:|:---:|", row])
+
+
+def anchor(rule):
+    return rule.replace(".", "-")
+
+
+def report(number, decision, score, findings, pr, policy, run_url="", links=()):
     failed = [f for f in findings if not f[2]]
     passed = [f for f in findings if f[2]]
     ok = decision != "FAIL"
@@ -184,9 +217,9 @@ def report(number, decision, score, findings, pr, policy, run_url=""):
         out += ["> [!CAUTION]", f"> **{count} to fix before review can start.** "
                 "Push a fix or edit the pull request; it is checked again automatically."]
 
-    out += ["", "| \u2460 Automatic checks | \u2461 Human review | \u2462 Merge |", "|:---:|:---:|:---:|",
-            "| \u2705 Passed | \U0001f464 Needs approval | \U0001f512 After approval |" if ok else
-            "| \u274c Failed | \u23f8\ufe0f Not started | \U0001f512 Locked |"]
+    if links:
+        out += ["", "\U0001f517 " + " \u00b7 ".join(f"[{name}]({url})" for name, url in links)]
+    out += ["", block("stages", stages(ok, pr.get("review", "waiting")))]
 
     if failed:
         out += ["", "### \U0001f527 Fix these", "", "| Check | What we found | How to fix |", "|---|---|---|"]
@@ -194,17 +227,19 @@ def report(number, decision, score, findings, pr, policy, run_url=""):
             fix = clean(f[5])
             if f[1].startswith("ci.") and run_url:
                 fix += f" ([view log]({run_url}))"
-            if f[1] in ("commit.pr-title", "commit.title-matches-change"):
-                fix += ". A suggested title follows in a separate comment"
+            if f[1] in ("commit.pr-title", "commit.title-matches-change") and re.match(policy["branchPattern"],
+                                                                                        pr["branch"]):
+                fix += ". A suggested title appears below in a few minutes"
+            fix += f" ([guide]({GUIDE}#{anchor(f[1])}))"
             out.append(f"| **{NAMES.get(f[1], f[1])}** | {clean(f[4])} | {fix} |")
+
+    out += ["", block("title")]
 
     ci = [f for f in findings if f[1].startswith("ci.")]
     if ci:
         out += ["", "### \u2699\ufe0f Pipeline", "",
                 "| " + " | ".join(NAMES.get(f[1], f[1]) for f in ci) + " |", "|" + ":---:|" * len(ci),
                 "| " + " | ".join("\u2705" if f[2] else "\u274c" for f in ci) + " |"]
-        if run_url:
-            out += ["", f"[Open the pipeline run]({run_url})"]
 
     files = [f for f in pr["files"] if not any(fnmatch(f["path"], g) for g in policy["sizeExclusions"])]
     lines = sum(f["lines"] for f in files)
@@ -228,17 +263,17 @@ def report(number, decision, score, findings, pr, policy, run_url=""):
                    f"{bar(1 - lost, 1)} | {weight * (1 - lost):g} of {weight} |")
     out += ["", "</details>", "", f"<details><summary><b>{len(passed)} checks passed</b></summary>", ""]
     out += [f"- \u2705 **{NAMES.get(f[1], f[1])}**: {clean(f[4])}" for f in passed]
-    out += ["", "</details>"]
+    out += ["", "</details>", "", block("ai"), "", f"<!-- failed:{','.join(f[1] for f in failed)} -->"]
     return "\n".join(out) + "\n"
 
 
 # ---- GitHub ----
 
-def api(path, method="GET", body=None):
+def api(path, method="GET", body=None, token=None):
     request = urllib.request.Request(
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path, method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"], "Accept": "application/vnd.github+json"})
+        headers={"Authorization": "Bearer " + (token or os.environ["GITHUB_TOKEN"]), "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read() or "null")
 
@@ -279,20 +314,60 @@ def load(repo, number, policy):
             "strategy_doc": os.path.isfile("docs/BRANCHING.md"),
             "protected": bool(pull_rules) and any(r["type"] == "required_status_checks" for r in rules),
             "squash_only": any(p.get("allowed_merge_methods") == ["squash"] for p in pull_rules),
+            "review": review_state(paged(f"/repos/{repo}/pulls/{number}/reviews"), pr["head"]["sha"]),
             "author": pr["user"]["login"], "requested": pr["requested_reviewers"], "head": pr["head"]["sha"]}
 
 
-def publish(repo, number, text):
-    """A comment for readers. A fork gets a read-only token, so failure here never changes the result."""
+def find_comment(repo, number):
+    return next((c for c in paged(f"/repos/{repo}/issues/{number}/comments")
+                 if c["body"].startswith(MARKER) and c["user"]["type"] == "Bot"), None)
+
+
+def save_comment(repo, number, change, create=True):
+    """Applies change(old body) to the report comment. A fork gets a read-only token, so failure is not fatal."""
+    token = os.environ.get("COMMENT_TOKEN") or None
     try:
-        old = next((c for c in paged(f"/repos/{repo}/issues/{number}/comments")
-                    if c["body"].startswith(MARKER) and c["user"]["type"] == "Bot"), None)
+        old = find_comment(repo, number)
         if old:
-            api(f"/repos/{repo}/issues/comments/{old['id']}", "PATCH", {"body": text})
-        else:
-            api(f"/repos/{repo}/issues/{number}/comments", "POST", {"body": text})
+            api(f"/repos/{repo}/issues/comments/{old['id']}", "PATCH", {"body": change(old["body"])}, token)
+        elif create:
+            api(f"/repos/{repo}/issues/{number}/comments", "POST", {"body": change(MARKER)}, token)
     except urllib.error.URLError as e:
         print(f"Could not post the comment: {e}")
+
+
+def publish(repo, number, text):
+    save_comment(repo, number, lambda _: text)
+
+
+def update_block(repo, number, name, text, create=True):
+    save_comment(repo, number, lambda body: set_block(body, name, text), create)
+
+
+def set_labels(repo, number, wanted):
+    """Shows the status in the pull request list. Labels are a convenience and never change a result."""
+    try:
+        current = {l["name"] for l in api(f"/repos/{repo}/issues/{number}/labels")}
+        for name in current & set(LABELS) - set(wanted):
+            api(f"/repos/{repo}/issues/{number}/labels/{urllib.parse.quote(name)}", "DELETE")
+        for name in wanted:
+            try:
+                api(f"/repos/{repo}/labels", "POST", {"name": name, "color": LABELS[name]})
+            except urllib.error.HTTPError:
+                pass    # it already exists, or only the add below is allowed
+        if set(wanted) - current:
+            api(f"/repos/{repo}/issues/{number}/labels", "POST", {"labels": list(wanted)})
+    except urllib.error.URLError as e:
+        print(f"Could not update the labels: {e}")
+
+
+def labels_for(ok, review):
+    wanted = ["gate: passed" if ok else "gate: failed"]
+    if ok and review == "approved":
+        wanted.append("review: approved")
+    if ok and review == "changes":
+        wanted.append("review: changes requested")
+    return wanted
 
 
 def request_reviewer(repo, number, pr, policy):
@@ -310,16 +385,18 @@ def request_reviewer(repo, number, pr, policy):
         print(f"Could not request a reviewer: {e}")
 
 
-def close_suggestion(repo, number):
-    """Marks an earlier title suggestion as settled once the title passes."""
-    try:
-        old = next((c for c in paged(f"/repos/{repo}/issues/{number}/comments")
-                    if c["body"].startswith(SUGGESTION) and c["user"]["type"] == "Bot"), None)
-        if old:
-            api(f"/repos/{repo}/issues/comments/{old['id']}", "PATCH",
-                {"body": SUGGESTION + "\nThe title now passes the title checks."})
-    except urllib.error.URLError as e:
-        print(f"Could not update the title suggestion: {e}")
+def quick_links(repo, number, base, run_url):
+    web = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
+    links = [("Changed files", f"{web}/pull/{number}/files")]
+    if run_url:
+        links.append(("Pipeline run", run_url))
+    if os.environ.get("SONAR_ENABLED") == "true" and os.environ.get("SONAR_PROJECT_KEY"):
+        host = os.environ.get("SONAR_HOST_URL") or "https://sonarcloud.io"
+        key = urllib.parse.quote(os.environ["SONAR_PROJECT_KEY"])
+        links.append(("SonarQube", f"{host.rstrip('/')}/dashboard?id={key}&pullRequest={number}"))
+    links.append(("Branching rules", f"{web}/blob/{urllib.parse.quote(base)}/docs/BRANCHING.md"))
+    links.append(("Fix guide", GUIDE))
+    return links
 
 
 def with_optional_checks(policy, sonar_enabled):
@@ -338,7 +415,8 @@ def main():
     decision, score = decide(findings, policy, pr["branch"])
     run = os.environ.get("GITHUB_RUN_ID")
     run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run}" if run else ""
-    text = report(number, decision, score, findings, pr, policy, run_url)
+    text = report(number, decision, score, findings, pr, policy, run_url,
+                  quick_links(repo, number, pr["base"], run_url))
     print(text)
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
         f.write(text)
@@ -346,8 +424,7 @@ def main():
     title_failed = any(not f[2] and f[1] in ("commit.pr-title", "commit.title-matches-change") for f in findings)
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
         f.write(f"title_failed={str(title_failed).lower()}\n")
-    if not title_failed:
-        close_suggestion(repo, number)
+    set_labels(repo, number, labels_for(decision != "FAIL", pr["review"]))
     if decision == "FAIL":
         return 1
     request_reviewer(repo, number, pr, policy)

@@ -6,6 +6,8 @@ on:
     secrets:
       SONAR_TOKEN:
         required: false
+      BOT_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -80,7 +82,9 @@ jobs:
         run: |
           git diff -z --name-only --diff-filter=AMR "$BASE_SHA...$HEAD_SHA" -- '*.java' > "$RUNNER_TEMP/changed"
           if [ ! -s "$RUNNER_TEMP/changed" ]; then echo "No Java files changed"; exit 0; fi
-          xargs -0 java -cp "$RUNNER_TEMP/cs/lib/*" com.puppycrawl.tools.checkstyle.Main -c .governance/governance/checkstyle.xml < "$RUNNER_TEMP/changed"
+          set -o pipefail
+          xargs -0 java -cp "$RUNNER_TEMP/cs/lib/*" com.puppycrawl.tools.checkstyle.Main -c .governance/governance/checkstyle.xml < "$RUNNER_TEMP/changed" \
+            | python3 .governance/scripts/governance/annotate.py
 
   dependency-scan:
     runs-on: ubuntu-latest
@@ -189,11 +193,23 @@ jobs:
           ref: main
           path: .governance
           persist-credentials: false
+      # Comments use your own GitHub App when BOT_APP_ID is set, otherwise the github-actions bot.
+      - id: bot
+        if: vars.BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
       - id: gate
         run: python3 .governance/scripts/governance/gate.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_TOKEN: ${{ steps.bot.outputs.token }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY || format('{0}_{1}', github.repository_owner, github.event.repository.name) }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
 
@@ -220,10 +236,20 @@ jobs:
           docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.25
           for i in $(seq 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 2; done
           docker exec ollama ollama pull "$MODEL"
+      # Comments use your own GitHub App when BOT_APP_ID is set, otherwise the github-actions bot.
+      - id: bot
+        if: vars.BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
       - run: python3 .governance/scripts/governance/ai_review.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_TOKEN: ${{ steps.bot.outputs.token }}
 
   title-suggestion:       # advisory: do not add this to the required checks
     needs: [gate-1]
@@ -248,7 +274,17 @@ jobs:
           docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.25
           for i in $(seq 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 2; done
           docker exec ollama ollama pull "$MODEL"
+      # Comments use your own GitHub App when BOT_APP_ID is set, otherwise the github-actions bot.
+      - id: bot
+        if: vars.BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
       - run: python3 .governance/scripts/governance/suggest_title.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_TOKEN: ${{ steps.bot.outputs.token }}
