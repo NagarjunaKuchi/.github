@@ -52,6 +52,13 @@ Write `type(TICKET): summary`, with at least 10 characters of summary.
 feat(GH-12): add bulk discount
 ```
 
+## ticket-linked
+The description must link the issue named in the branch. Use `Closes`, or `Refs` if work continues after the merge.
+
+```
+Closes #12
+```
+
 ## commit-title-matches-change
 The summary must share a meaningful word with a commit subject or a changed file name.
 

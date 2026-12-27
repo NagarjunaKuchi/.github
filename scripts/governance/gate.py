@@ -45,6 +45,15 @@ def section(found, name):
     return next((v for k, v in found.items() if (k == name or k.startswith(name + " ")) and v.strip()), "")
 
 
+def links_ticket(body, ticket):
+    """True if the description, outside comments and code, links the branch's ticket."""
+    text = re.sub(r"<!--.*?(-->|$)|```.*?(```|$)|`[^`\n]*`", " ", body or "", flags=re.S)
+    if not ticket.startswith("GH-"):
+        return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(ticket) + r"(?![0-9])", text))
+    keyword = r"(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|refs|part of)"
+    return bool(re.search(rf"(?i)\b{keyword}:?[ \t]+#{int(ticket[3:])}(?![0-9])", text))
+
+
 def words(text):
     parts = re.split(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])", text)
     return {p.lower() for p in parts if len(p) >= 3 and p.lower() not in COMMON}
@@ -94,6 +103,9 @@ def evaluate(pr, policy, now):
     else:
         check("TRACEABILITY", "ticket.exists", pr["ticket_state"] == "open", 1,
               f"Issue {ticket} is {pr['ticket_state']}", "Use an open issue of this repository")
+        link = f"Closes #{int(ticket[3:])}" if ticket.startswith("GH-") else ticket
+        check("TRACEABILITY", "ticket.linked", links_ticket(pr["body"], ticket), 0.5,
+              "Description links the ticket", f"Add '{link}' to the description")
         mention = re.compile(r"(?<![A-Za-z0-9])" + re.escape(ticket) + r"(?![0-9])")
         missing = [c["sha"][:7] for c in pr["commits"] if c["parents"] < 2 and not mention.search(c["message"])]
         check("TRACEABILITY", "ticket.commits", not missing, 0.5,
@@ -162,7 +174,7 @@ def clean(text):
 
 NAMES = {"branch.name": "Branch name", "branch.age": "Branch age", "branch.strategy-doc": "Branching document",
          "branch.protection": "Branch protection", "ticket.reference": "Ticket reference",
-         "ticket.exists": "Ticket exists", "ticket.commits": "Ticket in commits",
+         "ticket.exists": "Ticket exists", "ticket.linked": "Ticket linked", "ticket.commits": "Ticket in commits",
          "description.sections": "PR description", "size.limit": "PR size", "commit.pr-title": "PR title format",
          "commit.title-matches-change": "Title matches the change", "commit.squash": "Squash merge",
          "ci.build": "Build", "ci.unit-tests": "Unit tests", "ci.lint": "Lint",

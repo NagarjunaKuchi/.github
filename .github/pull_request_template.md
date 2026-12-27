@@ -4,6 +4,10 @@
 ## Why
 <!-- Why is it needed? Which issue does it solve? -->
 
+## Ticket
+<!-- Required. Closes #<issue>. Use Refs #<issue> if work continues after this merge. -->
+Closes #
+
 ## Implementation
 <!-- How did you do it? -->
 
