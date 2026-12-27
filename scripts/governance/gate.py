@@ -27,6 +27,19 @@ LABELS = {"gate: passed": "0e8a16", "gate: failed": "d73a4a", "review: approved"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
+def load_policy(repo):
+    """The shared policy, overridden by governance/repos/<name>.json where a repository has its own conventions."""
+    policy = json.loads((ROOT / "governance" / "policy.json").read_text())
+    own = ROOT / "governance" / "repos" / (repo.split("/")[-1] + ".json")
+    return {**policy, **json.loads(own.read_text())} if own.is_file() else policy
+
+
+def parse_branch(policy, branch):
+    """(type, ticket) from the branch name, or (None, None)."""
+    m = re.match(policy["branchPattern"], branch)
+    return (m.group(1), policy.get("ticketPrefix", "") + m.group(2)) if m else (None, None)
+
+
 def sections(body):
     """Heading (lower case) to the text below it, with template comments removed."""
     text = re.sub(r"<!--.*?(-->|$)", "", body or "", flags=re.S).replace("\r", "")
@@ -63,10 +76,15 @@ def same_word(a, b):
     return a == b or (len(a) >= 5 and len(b) >= 5 and a[:5] == b[:5])
 
 
-def title_rules(title, ticket, commits, files):
+def title_rules(title, ticket, commits, files, style="scope"):
     """(has the required format, shares a word with the commit subjects or file names)."""
-    scope = re.escape(ticket) if ticket else r"[A-Z][A-Z0-9]+-[0-9]+"
-    if not re.fullmatch(rf"({TYPES})\({scope}\)!?: \S.{{9,}}", title):
+    if style == "suffix":    # type(scope): summary (#12)
+        number = re.escape(ticket[3:]) if ticket else r"[0-9]+"
+        m = re.fullmatch(rf"(?:{TYPES})(?:\([a-z0-9-]+\))?!?: (\S.{{9,}}) \(#{number}\)", title)
+    else:                    # type(TICKET): summary
+        scope = re.escape(ticket) if ticket else r"[A-Z][A-Z0-9]+-[0-9]+"
+        m = re.fullmatch(rf"(?:{TYPES})\({scope}\)!?: (\S.{{9,}})", title)
+    if not m:
         return False, False
     change = set()
     for c in commits:
@@ -74,7 +92,7 @@ def title_rules(title, ticket, commits, files):
         change |= words(re.sub(r"^[a-z]+(\([^)]*\))?!?: *", "", subject))
     for f in files:
         change |= words(f["path"])
-    return True, any(same_word(t, c) for t in words(title.split(": ", 1)[1]) for c in change)
+    return True, any(same_word(t, c) for t in words(m.group(1)) for c in change)
 
 
 def evaluate(pr, policy, now):
@@ -84,17 +102,17 @@ def evaluate(pr, policy, now):
     def check(criterion, rule, ok, share, reason, fix=""):
         out.append((criterion, rule, ok, 0 if ok else share, reason, "" if ok else fix))
 
-    branch = re.match(policy["branchPattern"], pr["branch"])
-    kind, ticket = (branch.group(1), branch.group(2)) if branch else (None, None)
-    check("BRANCHING", "branch.name", bool(branch), 0.5, f"Branch {pr['branch']}",
-          "Use type/GH-<issue>-short-description")
-    if branch and pr["commits"]:
+    kind, ticket = parse_branch(policy, pr["branch"])
+    check("BRANCHING", "branch.name", bool(kind), 0.5, f"Branch {pr['branch']}",
+          policy.get("branchHint", "Use type/GH-<issue>-short-description"))
+    if kind and pr["commits"]:
         first = min(c["date"] for c in pr["commits"])
         limit = policy["branchMaxAgeDays"][kind]
         check("BRANCHING", "branch.age", (now - first).total_seconds() <= limit * 86400, 0.25,
               f"Limit for {kind} is {limit} days", "Start a fresh branch")
-    check("BRANCHING", "branch.strategy-doc", pr["strategy_doc"], 0.25, "docs/BRANCHING.md on the target branch",
-          "Add docs/BRANCHING.md")
+    check("BRANCHING", "branch.strategy-doc", pr["strategy_doc"], 0.25,
+          f"{policy.get('strategyDoc', 'docs/BRANCHING.md')} on the target branch",
+          f"Add {policy.get('strategyDoc', 'docs/BRANCHING.md')}")
     check("BRANCHING", "branch.protection", pr["protected"], 0.5, "Ruleset requires a pull request and checks",
           "Add the ruleset described in the README")
 
@@ -106,7 +124,8 @@ def evaluate(pr, policy, now):
         link = f"Closes #{int(ticket[3:])}" if ticket.startswith("GH-") else ticket
         check("TRACEABILITY", "ticket.linked", links_ticket(pr["body"], ticket), 0.5,
               "Description links the ticket", f"Add '{link}' to the description")
-        mention = re.compile(r"(?<![A-Za-z0-9])" + re.escape(ticket) + r"(?![0-9])")
+        written = "#" + ticket[3:] if policy.get("titleStyle") == "suffix" else ticket
+        mention = re.compile(r"(?<![A-Za-z0-9])" + re.escape(written) + r"(?![0-9])")
         missing = [c["sha"][:7] for c in pr["commits"] if c["parents"] < 2 and not mention.search(c["message"])]
         check("TRACEABILITY", "ticket.commits", not missing, 0.5,
               "Commits reference the ticket" if not missing else "Without the ticket: " + ", ".join(missing),
@@ -127,9 +146,11 @@ def evaluate(pr, policy, now):
     check("PR_SIZE", "size.limit", small, 1 if twice else 0.5, f"{lines} lines (limit {policy['maxLines']}), {len(files)} file(s) (limit {policy['maxFiles']})",
           "Split into smaller pull requests")
 
-    title_ok, related = title_rules(pr["title"], ticket, pr["commits"], pr["files"])
+    style = policy.get("titleStyle", "scope")
+    title_ok, related = title_rules(pr["title"], ticket, pr["commits"], pr["files"], style)
     check("COMMIT_HYGIENE", "commit.pr-title", title_ok, 0.5, f"Title: {pr['title']}",
-          "Use type(TICKET): summary of at least 10 characters")
+          "Use type(scope): summary (#<issue>), summary at least 10 characters" if style == "suffix"
+          else "Use type(TICKET): summary of at least 10 characters")
     if title_ok:
         check("COMMIT_HYGIENE", "commit.title-matches-change", related, 0.25,
               "Title compared with commit subjects and file names", "Say in the title what changed")
@@ -239,8 +260,8 @@ def report(number, decision, score, findings, pr, policy, run_url="", links=()):
             fix = clean(f[5])
             if f[1].startswith("ci.") and run_url:
                 fix += f" ([view log]({run_url}))"
-            if f[1] in ("commit.pr-title", "commit.title-matches-change") and re.match(policy["branchPattern"],
-                                                                                        pr["branch"]):
+            if (f[1] in ("commit.pr-title", "commit.title-matches-change") and policy.get("titleStyle") != "suffix"
+                    and parse_branch(policy, pr["branch"])[1]):
                 fix += ". A suggested title appears below in a few minutes"
             fix += f" ([guide]({GUIDE}#{anchor(f[1])}))"
             out.append(f"| **{NAMES.get(f[1], f[1])}** | {clean(f[4])} | {fix} |")
@@ -255,8 +276,7 @@ def report(number, decision, score, findings, pr, policy, run_url="", links=()):
 
     files = [f for f in pr["files"] if not any(fnmatch(f["path"], g) for g in policy["sizeExclusions"])]
     lines = sum(f["lines"] for f in files)
-    ticket = re.match(policy["branchPattern"], pr["branch"])
-    ticket = ticket.group(2) if ticket else ""
+    ticket = parse_branch(policy, pr["branch"])[1] or ""
     link = f"#{int(ticket[3:])} ({pr['ticket_state']})" if ticket.startswith("GH-") else clean(ticket or "none")
     out += ["", "### \U0001f4cb At a glance", "", "| | |", "|---|---|",
             f"| **Branch** | <code>{clean(pr['branch'])}</code> \u2192 <code>{clean(pr.get('base', 'main'))}</code> |",
@@ -309,10 +329,10 @@ def load(repo, number, policy):
     files = [{"path": f["filename"], "lines": f["additions"] + f["deletions"]}
              for f in paged(f"/repos/{repo}/pulls/{number}/files")]
     ticket_state = "not found"
-    m = re.match(policy["branchPattern"], pr["head"]["ref"])
-    if m and m.group(2).startswith("GH-"):
+    ticket = parse_branch(policy, pr["head"]["ref"])[1]
+    if ticket and ticket.startswith("GH-"):
         try:
-            issue = api(f"/repos/{repo}/issues/{int(m.group(2)[3:])}")
+            issue = api(f"/repos/{repo}/issues/{int(ticket[3:])}")
             ticket_state = "not found" if "pull_request" in issue else issue["state"]
         except urllib.error.HTTPError as e:
             if e.code != 404:
@@ -323,7 +343,7 @@ def load(repo, number, policy):
     return {"branch": pr["head"]["ref"], "title": pr["title"], "body": pr["body"], "commits": commits,
             "files": files, "base": base, "ticket_state": ticket_state, "checks": checks,
             # The workflow checks out the target branch, so this is the target's copy.
-            "strategy_doc": os.path.isfile("docs/BRANCHING.md"),
+            "strategy_doc": os.path.isfile(policy.get("strategyDoc", "docs/BRANCHING.md")),
             "protected": bool(pull_rules) and any(r["type"] == "required_status_checks" for r in rules),
             "squash_only": any(p.get("allowed_merge_methods") == ["squash"] for p in pull_rules),
             "review": review_state(paged(f"/repos/{repo}/pulls/{number}/reviews"), pr["head"]["sha"]),
@@ -397,7 +417,7 @@ def request_reviewer(repo, number, pr, policy):
         print(f"Could not request a reviewer: {e}")
 
 
-def quick_links(repo, number, base, run_url):
+def quick_links(repo, number, base, run_url, strategy_doc="docs/BRANCHING.md"):
     web = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
     links = [("Changed files", f"{web}/pull/{number}/files")]
     if run_url:
@@ -406,7 +426,7 @@ def quick_links(repo, number, base, run_url):
         host = os.environ.get("SONAR_HOST_URL") or "https://sonarcloud.io"
         key = urllib.parse.quote(os.environ["SONAR_PROJECT_KEY"])
         links.append(("SonarQube", f"{host.rstrip('/')}/dashboard?id={key}&pullRequest={number}"))
-    links.append(("Branching rules", f"{web}/blob/{urllib.parse.quote(base)}/docs/BRANCHING.md"))
+    links.append(("Branching rules", f"{web}/blob/{urllib.parse.quote(base)}/{strategy_doc}"))
     links.append(("Fix guide", GUIDE))
     return links
 
@@ -419,21 +439,22 @@ def with_optional_checks(policy, sonar_enabled):
 
 
 def main():
-    with open(ROOT / "governance" / "policy.json") as f:
-        policy = with_optional_checks(json.load(f), os.environ.get("SONAR_ENABLED"))
     repo, number = os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"])
+    policy = with_optional_checks(load_policy(repo), os.environ.get("SONAR_ENABLED"))
     pr = load(repo, number, policy)
     findings = evaluate(pr, policy, datetime.now(timezone.utc))
     decision, score = decide(findings, policy, pr["branch"])
     run = os.environ.get("GITHUB_RUN_ID")
     run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run}" if run else ""
     text = report(number, decision, score, findings, pr, policy, run_url,
-                  quick_links(repo, number, pr["base"], run_url))
+                  quick_links(repo, number, pr["base"], run_url,
+                              policy.get("strategyDoc", "docs/BRANCHING.md")))
     print(text)
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:
         f.write(text)
     publish(repo, number, text)
-    title_failed = any(not f[2] and f[1] in ("commit.pr-title", "commit.title-matches-change") for f in findings)
+    # Title suggestions are written in the type(TICKET) form only.
+    title_failed = policy.get("titleStyle") != "suffix" and any(not f[2] and f[1] in ("commit.pr-title", "commit.title-matches-change") for f in findings)
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
         f.write(f"title_failed={str(title_failed).lower()}\n")
     set_labels(repo, number, labels_for(decision != "FAIL", pr["review"]))
