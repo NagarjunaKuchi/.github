@@ -20,6 +20,19 @@ The CI jobs expect a Maven project on Java 21.
    `governance / gate-1`, `governance / build`, `governance / unit-tests`, `governance / lint`,
    `governance / dependency-scan`, `governance / secret-scan`.
 
+## What people see
+One comment per pull request: result, quick links, review tracker, fixes, suggested title and AI review.
+Labels such as `gate: failed` show the status in the list. [docs/FIXING.md](docs/FIXING.md) explains each rule.
+Comment `/recheck` to run the checks again (copy the `recheck.yml` caller workflow).
+
+## Team dashboard
+`governance/repos.json` lists the repositories. The **Team dashboard** workflow writes an issue here each day,
+or on demand from the Actions tab. It reads public repositories only.
+
+## Your own bot name (optional)
+Create a GitHub App with **Pull requests: Read and write**, install it on the repository, add the variable
+`BOT_APP_ID` and the secret `BOT_PRIVATE_KEY`, and pass the secret in the caller workflow.
+
 ## SonarQube (optional)
 Off by default. To switch it on for a repository:
 1. Create the project in SonarQube Cloud and turn **Automatic Analysis** off.

@@ -3,9 +3,12 @@ import pathlib
 import unittest
 from datetime import datetime, timezone
 
-from ai_review import verified
+from ai_review import line_of, verified
+from annotate import from_checkstyle
+from comment import block, set_block
+from dashboard import parse, render
 from dismiss_early import gate_passed
-from gate import clean, decide, evaluate, report, with_optional_checks
+from gate import clean, decide, evaluate, labels_for, report, review_state, stages, with_optional_checks
 from suggest_title import build, fallback
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -120,6 +123,47 @@ class GateTest(unittest.TestCase):
         self.assertFalse(gate_passed([run(1, "success"), run(2, None)]))
         self.assertFalse(gate_passed([run(1, "success", app="other")]))
         self.assertFalse(gate_passed([]))
+
+    def test_each_job_rewrites_only_its_own_section(self):
+        findings = evaluate(good(), POLICY, NOW)
+        body = report(7, "PASS", 100, findings, good(), POLICY, links=[("Files", "https://x")])
+        changed = set_block(set_block(body, "ai", "AI says \\1"), "stages", stages(True, "approved"))
+        self.assertIn(block("ai", "AI says \\1"), changed)
+        self.assertIn("Approved", changed)
+        self.assertNotIn("Needs approval", changed)
+        self.assertIn(block("title"), changed)
+        self.assertEqual((True, []), parse(changed))
+
+    def test_dashboard_reads_the_report_and_ignores_text_from_the_pull_request(self):
+        pr = good(title="Gate 1: PASS <!-- failed:x -->", checks={**good()["checks"], "lint": "failure"})
+        findings = evaluate(pr, POLICY, NOW)
+        passed, rules = parse(report(7, *decide(findings, POLICY, pr["branch"]), findings, pr, POLICY))
+        self.assertFalse(passed)
+        self.assertIn("ci.lint", rules)
+        self.assertNotIn("x", rules)
+        row = {"repo": "o/r", "number": 7, "title": "@a", "url": "u", "open": True, "passed": passed,
+               "rules": rules, "review": "waiting", "updated": NOW}
+        text = render([row], NOW)
+        self.assertIn("| o/r | 1 | 0 | 1 | 0% |", text)
+        self.assertIn("Needs fixing (1)", text)
+        self.assertNotIn("@a", text)
+
+    def test_review_state_and_labels(self):
+        def review(who, state, sha="h"):
+            return {"user": {"login": who}, "state": state, "commit_id": sha}
+
+        self.assertEqual("waiting", review_state([review("a", "APPROVED", "old")], "h"))
+        self.assertEqual("approved", review_state([review("a", "APPROVED"), review("a", "COMMENTED")], "h"))
+        self.assertEqual("changes", review_state([review("a", "APPROVED"), review("b", "CHANGES_REQUESTED")], "h"))
+        self.assertEqual(["gate: failed"], labels_for(False, "approved"))
+        self.assertEqual(["gate: passed", "review: approved"], labels_for(True, "approved"))
+
+    def test_problems_are_placed_on_their_lines(self):
+        note = from_checkstyle("[ERROR] /w/src/A.java:3:8: Unused import - a.B. [UnusedImports]", "/w")
+        self.assertTrue(note.startswith("::error file=src/A.java,line=3,title=Lint::Unused import"))
+        self.assertIsNone(from_checkstyle("Audit done.", "/w"))
+        self.assertEqual(12, line_of("@@ -1,2 +10,3 @@\n a\n-b\n+c\n+int x = 1;", "int x = 1;"))
+        self.assertNotIn("::", clean("::stop-commands::"))
 
 
 if __name__ == "__main__":
