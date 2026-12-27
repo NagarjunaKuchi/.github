@@ -61,19 +61,20 @@ def main():
     files = [{"path": f["filename"]} for f in changed]
     content = "Commit messages:\n" + "\n".join(c["message"] for c in commits)[:2000] + "\n\nDiff:\n"
     content += "".join(f"### {f['filename']}\n{f.get('patch', '')}\n" for f in changed)[:LIMIT]
-    title, source = None, f"Written by the model {model} from the diff. It can be wrong."
+    title, source = None, "This is an AI suggestion, so please check that it describes your change."
     try:
         answer = ask(model, content)
         title = build(answer.get("type"), answer.get("summary", ""), ticket, commits, files)
     except (OSError, ValueError, KeyError) as e:
         print(f"The model gave no usable answer: {e}")
     if not title:
-        title, source = fallback(ticket, commits, files), "Taken from a commit message."
+        title, source = fallback(ticket, commits, files), "This comes from one of your commit messages."
     if not title:
         print("No passing title could be built")
         return
-    text = "\n".join([SUGGESTION, "## Suggested title", "", "```", title, "```", "",
-                      "Edit the title at the top of the pull request if this fits. " + source]) + "\n"
+    text = "\n".join([SUGGESTION, "## \U0001f4a1 Here is a title you could use", "", "```", title, "```", "",
+                      "**Like it?** Click **Edit** next to the title at the top, paste it and save. "
+                      "The checks run again on their own.", "", source]) + "\n"
     print(text)
     try:
         old = next((c for c in paged(f"/repos/{repo}/issues/{number}/comments")
