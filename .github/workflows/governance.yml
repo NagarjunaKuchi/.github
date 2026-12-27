@@ -148,6 +148,11 @@ jobs:
         run: >-
           mvn $MVN_FLAGS org.jacoco:jacoco-maven-plugin:0.8.16:prepare-agent verify
           org.jacoco:jacoco-maven-plugin:0.8.16:report
+      - name: Check the Sonar settings
+        run: |
+          [ -n "$SONAR_TOKEN" ] || { echo "::error::The repository secret SONAR_TOKEN is not set, or the caller workflow does not pass it"; exit 1; }
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: Analyse and wait for the quality gate
         run: >-
           mvn $MVN_FLAGS org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar

@@ -37,11 +37,12 @@ def ask(model, diff):
         return json.loads(json.load(response)["message"]["content"])
 
 
-def render(model, reviewed, skipped, summary, findings):
+def render(reviewed, skipped, summary, findings):
     count = f"{len(findings)} point(s) to check" if findings else "no problems to report"
     out = [MARKER, f"<details><summary>\U0001f916 <b>AI review</b> (advice only, does not affect the result): "
                    f"{count}</summary>", "",
-           f"Model {model} reviewed {reviewed} file(s), skipped {skipped}. It can be wrong; check each point."]
+           f"AI looked at {reviewed} file(s)" + (f" and left out {skipped}" if skipped else "")
+           + ". It can make mistakes, so please check each point."]
     if summary:
         out += ["", summary]
     if findings:
@@ -65,7 +66,7 @@ def main():
     if patches:
         answer = ask(model, diff)
         summary, findings = clean(answer.get("summary", "")), verified(answer.get("findings"), patches)
-    out = render(model, len(patches), skipped, summary, findings)
+    out = render(len(patches), skipped, summary, findings)
     text = "\n".join(out) + "\n"
     print(text)
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a") as f:

@@ -228,8 +228,7 @@ def report(number, decision, score, findings, pr, policy, run_url=""):
                    f"{bar(1 - lost, 1)} | {weight * (1 - lost):g} of {weight} |")
     out += ["", "</details>", "", f"<details><summary><b>{len(passed)} checks passed</b></summary>", ""]
     out += [f"- \u2705 **{NAMES.get(f[1], f[1])}**: {clean(f[4])}" for f in passed]
-    out += ["", "</details>", "",
-            f"<sub>Pull request #{number} \u00b7 decided by fixed rules, not by AI</sub>"]
+    out += ["", "</details>"]
     return "\n".join(out) + "\n"
 
 
