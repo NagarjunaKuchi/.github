@@ -20,6 +20,21 @@ The CI jobs expect a Maven project on Java 21.
    `governance / gate-1`, `governance / build`, `governance / unit-tests`, `governance / lint`,
    `governance / dependency-scan`, `governance / secret-scan`.
 
+## SonarQube (optional)
+Off by default. To switch it on for a repository:
+1. Create the project in SonarQube Cloud and turn **Automatic Analysis** off.
+2. Add the repository secret `SONAR_TOKEN`.
+3. Add repository variables `SONAR_ENABLED` = `true` and `SONAR_ORGANIZATION`. `SONAR_PROJECT_KEY` is only
+   needed if the key is not `<owner>_<repository>`. For your own SonarQube server set `SONAR_HOST_URL`.
+4. Pass the secret in the caller workflow:
+   ```yaml
+       secrets:
+         SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+   ```
+5. After a successful run, add `governance / sonar` to the required checks.
+
+Pull requests from forks get no secrets, so the analysis fails for them.
+
 Protect `main` of this repository too: a change here changes the rules everywhere.
 
 ## Limits

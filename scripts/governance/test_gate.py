@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from ai_review import verified
 from dismiss_early import gate_passed
-from gate import clean, decide, evaluate, report
+from gate import clean, decide, evaluate, report, with_optional_checks
 from suggest_title import build, fallback
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -70,6 +70,12 @@ class GateTest(unittest.TestCase):
         names, _ = failed(good(checks={"build": "cancelled"}))
         self.assertIn("ci.build", names)
         self.assertIn("ci.lint", names)
+
+    def test_sonar_counts_only_when_switched_on(self):
+        for switch, expected in (("", "PASS"), (None, "PASS"), ("true", "FAIL")):
+            policy = with_optional_checks(POLICY, switch)
+            findings = evaluate(good(), policy, NOW)  # good() has no sonar result
+            self.assertEqual(expected, decide(findings, policy, good()["branch"])[0], switch)
 
     def test_report_shows_what_to_fix_and_the_next_step(self):
         def render(pr):
