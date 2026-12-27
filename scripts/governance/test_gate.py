@@ -8,7 +8,8 @@ from annotate import from_checkstyle
 from comment import block, set_block
 from dashboard import parse, render
 from dismiss_early import gate_passed
-from gate import clean, decide, evaluate, labels_for, report, review_state, stages, with_optional_checks
+from gate import clean, decide, evaluate, labels_for, links_ticket, report, review_state, stages, with_optional_checks
+from remind import overdue
 from suggest_title import build, fallback
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -18,6 +19,8 @@ BODY = """## What
 Adds a discount.
 ## Why
 Issue 1.
+## Ticket
+Closes #1
 ## Implementation
 One method.
 ## How to test
@@ -55,6 +58,7 @@ class GateTest(unittest.TestCase):
         cases = {
             "branch.name": good(branch="patch-1"),
             "ticket.exists": good(ticket_state="closed"),
+            "ticket.linked": good(body=BODY.replace("Closes #1\n", "")),
             "description.sections": good(body=BODY.replace("Tests pass.", "<!-- later -->")),
             "size.limit": good(files=[{"path": "a.md", "lines": 401}]),
             "commit.pr-title": good(title="Feature/gh 1 add discount"),
@@ -68,6 +72,22 @@ class GateTest(unittest.TestCase):
             names, (decision, _) = failed(pr)
             self.assertIn(rule, names)
             self.assertEqual("FAIL", decision, rule)
+
+    def test_ticket_link(self):
+        for text in ("Closes #1", "fixes: #1", "Refs #1", "Part of #1"):
+            self.assertTrue(links_ticket(text, "GH-1"), text)
+        for text in ("#1", "Closes #12", "<!-- Closes #1 -->", "`Closes #1`", "```\nCloses #1\n```", "Closes #"):
+            self.assertFalse(links_ticket(text, "GH-1"), text)
+        self.assertTrue(links_ticket("Ticket: ABC-7", "ABC-7"))
+
+    def test_reminder_waits_one_working_day(self):
+        def at(day, hour):
+            return datetime(2026, 12, day, hour, tzinfo=timezone.utc)
+
+        self.assertFalse(overdue(at(21, 6), at(22, 5)))     # Monday, 23 hours later
+        self.assertTrue(overdue(at(21, 6), at(22, 7)))      # Monday, 25 hours later
+        self.assertFalse(overdue(at(25, 6), at(27, 23)))    # Friday, over the weekend
+        self.assertTrue(overdue(at(25, 6), at(28, 7)))      # Friday to Monday
 
     def test_cancelled_or_missing_check_is_not_a_pass(self):
         names, _ = failed(good(checks={"build": "cancelled"}))
