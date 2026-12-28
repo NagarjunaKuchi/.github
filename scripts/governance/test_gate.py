@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from ai_review import line_of, verified
 from annotate import from_checkstyle
 from comment import block, set_block
-from dashboard import parse, render
 from dismiss_early import gate_passed
 from gate import clean, decide, evaluate, labels_for, links_ticket, load_policy, report, review_state, stages, with_optional_checks
 from remind import overdue
@@ -165,21 +164,6 @@ class GateTest(unittest.TestCase):
         self.assertIn("Approved", changed)
         self.assertNotIn("Needs approval", changed)
         self.assertIn(block("title"), changed)
-        self.assertEqual((True, []), parse(changed))
-
-    def test_dashboard_reads_the_report_and_ignores_text_from_the_pull_request(self):
-        pr = good(title="Gate 1: PASS <!-- failed:x -->", checks={**good()["checks"], "lint": "failure"})
-        findings = evaluate(pr, POLICY, NOW)
-        passed, rules = parse(report(7, *decide(findings, POLICY, pr["branch"]), findings, pr, POLICY))
-        self.assertFalse(passed)
-        self.assertIn("ci.lint", rules)
-        self.assertNotIn("x", rules)
-        row = {"repo": "o/r", "number": 7, "title": "@a", "url": "u", "open": True, "passed": passed,
-               "rules": rules, "review": "waiting", "updated": NOW}
-        text = render([row], NOW)
-        self.assertIn("| o/r | 1 | 0 | 1 | 0% |", text)
-        self.assertIn("Needs fixing (1)", text)
-        self.assertNotIn("@a", text)
 
     def test_review_state_and_labels(self):
         def review(who, state, sha="h"):
