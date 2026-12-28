@@ -8,7 +8,7 @@ from annotate import from_checkstyle
 from comment import block, set_block
 from dashboard import parse, render
 from dismiss_early import gate_passed
-from gate import clean, decide, evaluate, labels_for, links_ticket, report, review_state, stages, with_optional_checks
+from gate import clean, decide, evaluate, labels_for, links_ticket, load_policy, report, review_state, stages, with_optional_checks
 from remind import overdue
 from suggest_title import build, fallback
 
@@ -72,6 +72,19 @@ class GateTest(unittest.TestCase):
             names, (decision, _) = failed(pr)
             self.assertIn(rule, names)
             self.assertEqual("FAIL", decision, rule)
+
+    def test_a_repository_can_have_its_own_conventions(self):
+        policy = load_policy("o/inji-trust-registry")
+        title = "feat(check): add rate limiting (#12)"
+        pr = good(branch="feat/12-rate-limit", title=title, body=BODY.replace("Closes #1", "Closes #12"),
+                  commits=[{"sha": "b" * 40, "message": title + "\n\nRefs: #12", "parents": 1, "date": NOW}],
+                  files=[{"path": "src/RateLimit.java", "lines": 20}])
+        self.assertEqual([], [f[1] for f in evaluate(pr, policy, NOW) if not f[2]])
+        for rule, change in (("branch.name", {"branch": "feature/GH-12-rate-limit"}),
+                             ("commit.pr-title", {"title": "feat(check): add rate limiting (#13)"}),
+                             ("commit.pr-title", {"title": "wip (#12)"})):
+            self.assertIn(rule, [f[1] for f in evaluate({**pr, **change}, policy, NOW) if not f[2]])
+        self.assertEqual(POLICY, load_policy("o/another"))
 
     def test_ticket_link(self):
         for text in ("Closes #1", "fixes: #1", "Refs #1", "Part of #1"):

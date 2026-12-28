@@ -1,0 +1,9 @@
+{
+  "branchPattern": "^(feat|fix|docs|chore|test|ci|refactor)/([0-9]+)-[a-z0-9]+(?:-[a-z0-9]+)*$",
+  "branchHint": "Use type/<issue>-short-description, for example feat/12-rate-limit",
+  "branchMaxAgeDays": {"feat": 5, "fix": 3, "docs": 5, "chore": 5, "test": 5, "ci": 5, "refactor": 5},
+  "ticketPrefix": "GH-",
+  "titleStyle": "suffix",
+  "strategyDoc": "CONTRIBUTING.md",
+  "reviewers": []
+}

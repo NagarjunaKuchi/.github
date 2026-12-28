@@ -1,11 +1,10 @@
 """Comments once on a pull request that has passed Gate 1 and waited over a working day for review."""
-import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
 
 from dismiss_early import check_runs, gate_passed
-from gate import ROOT, api, paged, review_state
+from gate import api, load_policy, paged, review_state
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -25,7 +24,7 @@ def overdue(since, now):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    policy = json.loads((ROOT / "governance" / "policy.json").read_text())
+    policy = load_policy(repo)
     now = datetime.now(timezone.utc)
     for pr in paged(f"/repos/{repo}/pulls?state=open"):
         number, head = pr["number"], pr["head"]["sha"]

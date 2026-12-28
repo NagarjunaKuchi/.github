@@ -8,6 +8,7 @@ One place for the pull request rules of every repository that calls these workfl
 | `.github/workflows/early-review.yml` | Dismisses an approval given before Gate 1 passed |
 | `.github/workflows/review-reminder.yml` | Reminds the reviewer after one working day (call it on a schedule) |
 | `governance/policy.json`, `governance/checkstyle.xml` | Rules and limits |
+| `governance/repos/<name>.json` | Overrides for a repository with its own branch and title conventions |
 | `scripts/governance/` | The rules as code, with tests |
 
 The CI jobs expect a Maven project on Java 21.
