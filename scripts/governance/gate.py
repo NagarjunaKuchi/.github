@@ -244,6 +244,41 @@ def anchor(rule):
     return rule.replace(".", "-")
 
 
+GROUPS = (("\U0001f4bb Code", ("ci.",)), ("\U0001f3ab Ticket", ("ticket.",)), ("\U0001f4dd Pull request", ("",)))
+
+
+def fix_list(failed, pr, policy, run_url):
+    """A count per group, then one collapsible list per group with something to fix."""
+    groups = {title: [] for title, _ in GROUPS}
+    for f in failed:
+        groups[next(title for title, prefixes in GROUPS if f[1].startswith(prefixes))].append(f)
+    out = ["", "### \U0001f527 Fix these", "",
+           "| " + " | ".join(groups) + " |", "|" + ":---:|" * len(groups),
+           "| " + " | ".join(f"\u274c {len(g)} to fix" if g else "\u2705 OK" for g in groups.values()) + " |"]
+    opened = " open"    # the first list starts open
+    for title, group in groups.items():
+        if not group:
+            continue
+        out += ["", f"<details{opened}><summary><b>{title}: {len(group)} to fix</b></summary>", ""]
+        opened, seen = "", {}
+        for f in group:
+            found, fix = f[4], clean(f[5])
+            links = [f"[guide]({GUIDE}#{anchor(f[1])})"]
+            if f[1].startswith("ci."):
+                found = re.sub(r"(?:[\w.-]+/)+(?=[\w.-]+\.java\b)", "", found)    # the file name is enough
+                if run_url:
+                    links.insert(0, f"[log]({run_url})")
+            if (f[1] in ("commit.pr-title", "commit.title-matches-change") and policy.get("titleStyle") != "suffix"
+                    and parse_branch(policy, pr["branch"])[1]):
+                fix += ". A suggested title appears below in a few minutes"
+            name = NAMES.get(f[1], f[1])
+            text = f"same as {seen[found]}" if found in seen else clean(found)
+            seen.setdefault(found, name)
+            out.append(f"- \u274c **{name}:** {text}<br>\u21b3 {fix} ({' \u00b7 '.join(links)})")
+        out += ["", "</details>"]
+    return out
+
+
 def report(number, decision, score, findings, pr, policy, run_url="", links=()):
     failed = [f for f in findings if not f[2]]
     passed = [f for f in findings if f[2]]
@@ -261,16 +296,7 @@ def report(number, decision, score, findings, pr, policy, run_url="", links=()):
     out += ["", block("stages", stages(ok, pr.get("review", "waiting")))]
 
     if failed:
-        out += ["", "### \U0001f527 Fix these", "", "| Check | What we found | How to fix |", "|---|---|---|"]
-        for f in failed:
-            fix = clean(f[5])
-            if f[1].startswith("ci.") and run_url:
-                fix += f" ([view log]({run_url}))"
-            if (f[1] in ("commit.pr-title", "commit.title-matches-change") and policy.get("titleStyle") != "suffix"
-                    and parse_branch(policy, pr["branch"])[1]):
-                fix += ". A suggested title appears below in a few minutes"
-            fix += f" ([guide]({GUIDE}#{anchor(f[1])}))"
-            out.append(f"| **{NAMES.get(f[1], f[1])}** | {clean(f[4])} | {fix} |")
+        out += fix_list(failed, pr, policy, run_url)
 
     out += ["", block("title")]
 
