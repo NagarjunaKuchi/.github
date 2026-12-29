@@ -37,7 +37,7 @@ jobs:
         if: failure()
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - id: why
@@ -65,7 +65,7 @@ jobs:
         if: failure()
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - id: why
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - name: Fetch Checkstyle from Maven Central
@@ -155,7 +155,7 @@ jobs:
         if: failure()
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - id: why
@@ -189,7 +189,7 @@ jobs:
         if: failure()
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - id: why
@@ -238,7 +238,7 @@ jobs:
         if: failure()
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - id: why
@@ -270,7 +270,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       # Comments use your own GitHub App when BOT_APP_ID is set, otherwise the github-actions bot.
@@ -308,7 +308,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - name: Start Ollama and fetch the model
@@ -346,7 +346,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: NagarjunaKuchi/.github
-          ref: main
+          ref: test/failure-reasons
           path: .governance
           persist-credentials: false
       - name: Start Ollama and fetch the model
