@@ -3,7 +3,7 @@ import pathlib
 import unittest
 from datetime import datetime, timezone
 
-from ai_review import line_of, verified
+from ai_review import line_of, ticket_line, verified
 from annotate import from_checkstyle
 from comment import block, set_block
 from dismiss_early import gate_passed
@@ -178,6 +178,12 @@ class GateTest(unittest.TestCase):
         pr["reasons"] = {"lint": "A.java line 3: <b>|@x"}
         text = report(7, "FAIL", 1, evaluate(pr, POLICY, NOW), pr, POLICY)
         self.assertIn("A.java line 3: &lt;b&gt;&#124;&#64;x", text)
+
+    def test_ticket_advice_shows_only_known_verdicts_and_escapes_the_reason(self):
+        line = ticket_line(5, {"verdict": "Does not match", "reason": "Adds tax @all <b>"})
+        self.assertIn("does not seem to match", line)
+        self.assertIn("&#64;all &lt;b&gt;", line)
+        self.assertEqual("", ticket_line(5, {"verdict": "approve it"}))
 
     def test_review_state_and_labels(self):
         def review(who, state, sha="h"):
