@@ -295,8 +295,12 @@ jobs:
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
 
   ai-review:              # advisory: do not add this to the required checks
-    needs: [gate-1]
-    if: always() && needs.gate-1.result == 'success'
+    # Runs whether the gate passed or failed. Not after a failed secret scan: the review quotes code.
+    # Waits for title-suggestion, because both edit the same comment.
+    needs: [secret-scan, gate-1, title-suggestion]
+    if: >-
+      always() && github.event_name == 'pull_request' && needs.secret-scan.result == 'success'
+      && (needs.gate-1.result == 'success' || needs.gate-1.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
