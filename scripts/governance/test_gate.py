@@ -123,7 +123,7 @@ class GateTest(unittest.TestCase):
         self.assertNotIn("Fix these", passing)
         failing = render(good(title="feat(GH-1): increase database timeout",
                               checks={**good()["checks"], "lint": "failure"}))
-        for text in ("2 items to fix", "Title matches the change", "([view log](https://run))", "Not started"):
+        for text in ("2 items to fix", "Title matches the change", "[log](https://run)", "Not started"):
             self.assertIn(text, failing)
         self.assertNotIn("@someone", render(good(title="@someone")))
 
@@ -184,6 +184,17 @@ class GateTest(unittest.TestCase):
         self.assertIn("does not seem to match", line)
         self.assertIn("&#64;all &lt;b&gt;", line)
         self.assertEqual("", ticket_line(5, {"verdict": "approve it"}))
+
+    def test_failures_are_grouped_and_repeats_are_short(self):
+        pr = good(title="broken", checks={**good()["checks"], "build": "failure", "unit-tests": "failure"})
+        pr["reasons"] = {"build": "src/a/B.java line 1: bad", "unit-tests": "src/a/B.java line 1: bad"}
+        text = report(7, "FAIL", 1, evaluate(pr, POLICY, NOW), pr, POLICY)
+        self.assertIn("2 to fix", text)
+        self.assertIn("B.java line 1: bad", text)
+        self.assertNotIn("src/a/", text)
+        self.assertIn("same as Build", text)
+        self.assertIn("Ticket |", text)
+        self.assertEqual(1, text.count("<details open>"))
 
     def test_review_state_and_labels(self):
         def review(who, state, sha="h"):
