@@ -295,19 +295,18 @@ jobs:
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
 
   ai-review:              # advisory: do not add this to the required checks
-    # Runs whether the gate passed or failed. Not after a failed secret scan: the review quotes code.
-    # Waits for title-suggestion, because both edit the same comment.
-    needs: [secret-scan, gate-1, title-suggestion]
-    if: >-
-      always() && github.event_name == 'pull_request' && needs.secret-scan.result == 'success'
-      && (needs.gate-1.result == 'success' || needs.gate-1.result == 'failure')
+    # Runs beside the other checks. It waits only for the secret scan, because the review quotes code.
+    needs: [secret-scan]
+    if: github.event_name == 'pull_request' && needs.secret-scan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
     permissions:
       contents: read
       issues: read
-      pull-requests: write
+      pull-requests: read
+    outputs:
+      text: ${{ steps.review.outputs.text }}
     env:
       MODEL: qwen2.5-coder:7b
     steps:
@@ -322,20 +321,11 @@ jobs:
           docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.25
           for i in $(seq 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 2; done
           docker exec ollama ollama pull "$MODEL"
-      # Comments use your own GitHub App when BOT_APP_ID is set, otherwise the github-actions bot.
-      - id: bot
-        if: vars.BOT_APP_ID != ''
-        continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ vars.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-          permission-pull-requests: write
-      - run: python3 .governance/scripts/governance/ai_review.py
+      - id: review
+        run: python3 .governance/scripts/governance/ai_review.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          COMMENT_TOKEN: ${{ steps.bot.outputs.token }}
 
   title-suggestion:       # advisory: do not add this to the required checks
     needs: [gate-1]
@@ -374,3 +364,37 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           COMMENT_TOKEN: ${{ steps.bot.outputs.token }}
+
+  ai-comment:             # adds the finished review to the report, after the gate has written it
+    needs: [gate-1, title-suggestion, ai-review]
+    if: >-
+      always() && needs.ai-review.outputs.text != ''
+      && (needs.gate-1.result == 'success' || needs.gate-1.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: NagarjunaKuchi/.github
+          ref: main
+          path: .governance
+          persist-credentials: false
+      # Comments use your own GitHub App when BOT_APP_ID is set, otherwise the github-actions bot.
+      - id: bot
+        if: vars.BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - run: python3 .governance/scripts/governance/publish_ai.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_TOKEN: ${{ steps.bot.outputs.token }}
+          AI_TEXT: ${{ needs.ai-review.outputs.text }}
