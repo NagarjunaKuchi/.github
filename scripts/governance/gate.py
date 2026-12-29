@@ -111,9 +111,10 @@ def evaluate(pr, policy, now):
         check("BRANCHING", "branch.age", (now - first).total_seconds() <= limit * 86400, 0.25,
               f"Limit for {kind} is {limit} days", "Start a fresh branch")
     check("BRANCHING", "branch.strategy-doc", pr["strategy_doc"], 0.25,
-          f"{policy.get('strategyDoc', 'docs/BRANCHING.md')} on the target branch",
+          f"{policy.get('strategyDoc', 'docs/BRANCHING.md')} {'is' if pr['strategy_doc'] else 'is missing'} on the target branch",
           f"Add {policy.get('strategyDoc', 'docs/BRANCHING.md')}")
-    check("BRANCHING", "branch.protection", pr["protected"], 0.5, "Ruleset requires a pull request and checks",
+    check("BRANCHING", "branch.protection", pr["protected"], 0.5,
+          "Ruleset requires a pull request and checks" if pr["protected"] else "No ruleset requiring a pull request and checks",
           "Add the ruleset described in the README")
 
     if not ticket:
@@ -122,8 +123,10 @@ def evaluate(pr, policy, now):
         check("TRACEABILITY", "ticket.exists", pr["ticket_state"] == "open", 1,
               f"Issue {ticket} is {pr['ticket_state']}", "Use an open issue of this repository")
         link = f"Closes #{int(ticket[3:])}" if ticket.startswith("GH-") else ticket
-        check("TRACEABILITY", "ticket.linked", links_ticket(pr["body"], ticket), 0.5,
-              "Description links the ticket", f"Add '{link}' to the description")
+        linked = links_ticket(pr["body"], ticket)
+        check("TRACEABILITY", "ticket.linked", linked, 0.5,
+              "Description links the ticket" if linked else "Description does not link the ticket",
+              f"Add '{link}' to the description")
         written = "#" + ticket[3:] if policy.get("titleStyle") == "suffix" else ticket
         mention = re.compile(r"(?<![A-Za-z0-9])" + re.escape(written) + r"(?![0-9])")
         missing = [c["sha"][:7] for c in pr["commits"] if c["parents"] < 2 and not mention.search(c["message"])]
@@ -154,18 +157,21 @@ def evaluate(pr, policy, now):
     if title_ok:
         check("COMMIT_HYGIENE", "commit.title-matches-change", related, 0.25,
               "Title compared with commit subjects and file names", "Say in the title what changed")
-    check("COMMIT_HYGIENE", "commit.squash", pr["squash_only"], 0.25, "Only squash merge is allowed",
+    check("COMMIT_HYGIENE", "commit.squash", pr["squash_only"], 0.25,
+          "Only squash merge is allowed" if pr["squash_only"] else "Other merge methods are allowed",
           "In the ruleset, allow squash merging only")
 
     for name in policy["mandatoryChecks"]:
         result = pr["checks"].get(name, "missing")
+        why = pr.get("reasons", {}).get(name) if result == "failure" else None
         check("CI", "ci." + name, result == "success", 1 / len(policy["mandatoryChecks"]),
-              f"{name}: {result}", "Fix the failure and push again")
+              why or f"{name}: {result}", "Fix the failure and push again")
 
     text = section(found, "AI assistance")
     none = bool(re.search(r"(?im)^\s*[-*] \[x\] +No AI\b", text))
     assisted = bool(re.search(r"(?im)^\s*[-*] \[x\] +AI[- ]assisted\b", text))
-    check("AI_GOVERNANCE", "ai.disclosure", none != assisted, 1, "Exactly one AI assistance box is ticked",
+    check("AI_GOVERNANCE", "ai.disclosure", none != assisted, 1,
+          "Exactly one AI assistance box is ticked" if none != assisted else "No single AI assistance box is ticked",
           "Tick 'No AI used' or 'AI assisted'")
     return out
 
@@ -339,9 +345,11 @@ def load(repo, number, policy):
                 raise
     rules = api(f"/repos/{repo}/rules/branches/{base}")
     pull_rules = [r.get("parameters", {}) for r in rules if r["type"] == "pull_request"]
-    checks = {name: r["result"] for name, r in json.loads(os.environ["NEEDS_JSON"]).items()}
+    needs = json.loads(os.environ["NEEDS_JSON"])
+    checks = {name: r["result"] for name, r in needs.items()}
+    reasons = {name: (r.get("outputs") or {}).get("reason") for name, r in needs.items()}
     return {"branch": pr["head"]["ref"], "title": pr["title"], "body": pr["body"], "commits": commits,
-            "files": files, "base": base, "ticket_state": ticket_state, "checks": checks,
+            "files": files, "base": base, "ticket_state": ticket_state, "checks": checks, "reasons": reasons,
             # The workflow checks out the target branch, so this is the target's copy.
             "strategy_doc": os.path.isfile(policy.get("strategyDoc", "docs/BRANCHING.md")),
             "protected": bool(pull_rules) and any(r["type"] == "required_status_checks" for r in rules),

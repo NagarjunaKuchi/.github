@@ -8,6 +8,7 @@ from annotate import from_checkstyle
 from comment import block, set_block
 from dismiss_early import gate_passed
 from gate import clean, decide, evaluate, labels_for, links_ticket, load_policy, report, review_state, stages, with_optional_checks
+from reason import lint_findings, secrets_found, vulnerabilities, compile_errors
 from remind import overdue
 from suggest_title import build, fallback
 
@@ -164,6 +165,19 @@ class GateTest(unittest.TestCase):
         self.assertIn("Approved", changed)
         self.assertNotIn("Needs approval", changed)
         self.assertIn(block("title"), changed)
+
+    def test_failure_reasons_reach_the_report_without_secret_values(self):
+        leak = [{"File": "A.java", "StartLine": 8, "RuleID": "generic-api-key", "Secret": "s3cr3t", "Match": "s3cr3t"}]
+        self.assertEqual("A.java line 8: generic-api-key", secrets_found(leak))
+        self.assertEqual("src/A.java line 6: bad type", compile_errors("[ERROR] src/A.java:[6,16] bad type"))
+        self.assertEqual("A.java line 3: Unused import", lint_findings("[ERROR] A.java:3:8: Unused import"))
+        data = {"results": [{"packages": [{"package": {"name": "log4j", "version": "2.14.1"},
+                                           "groups": [{"ids": ["GHSA-x"]}]}]}]}
+        self.assertEqual("log4j 2.14.1: GHSA-x", vulnerabilities(data))
+        pr = good(checks={**good()["checks"], "lint": "failure"})
+        pr["reasons"] = {"lint": "A.java line 3: <b>|@x"}
+        text = report(7, "FAIL", 1, evaluate(pr, POLICY, NOW), pr, POLICY)
+        self.assertIn("A.java line 3: &lt;b&gt;&#124;&#64;x", text)
 
     def test_review_state_and_labels(self):
         def review(who, state, sha="h"):
