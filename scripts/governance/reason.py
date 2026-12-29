@@ -3,6 +3,7 @@
 Usage: reason.py <build|unit-tests|lint|dependency-scan|secret-scan|sonar>
 The text is for display only; the job result alone decides the gate. It never includes a secret value.
 """
+import base64
 import json
 import os
 import pathlib
@@ -57,7 +58,7 @@ def vulnerabilities(data):
             package = item.get("package", {})
             ids = [i for group in item.get("groups") or [] for i in group.get("ids", [])]
             if ids:
-                extra = f" and {len(ids) - 1} other advisories" if len(ids) > 1 else ""
+                extra = f" and {len(ids) - 1} more" if len(ids) > 1 else ""
                 out.append(f"{package.get('name')} {package.get('version')}: {ids[0]}{extra}")
     return summary(out)
 
@@ -96,7 +97,11 @@ def reason(kind):
                                         "pullRequest": os.environ.get("PR_NUMBER", "")} if os.environ.get("PR_NUMBER")
                                        else {"projectKey": os.environ["SONAR_PROJECT_KEY"]})
         url = f"{os.environ['SONAR_HOST_URL'].rstrip('/')}/api/qualitygates/project_status?{query}"
-        with urllib.request.urlopen(url, timeout=30) as response:    # anonymous: works for public projects
+        request = urllib.request.Request(url)
+        if os.environ.get("SONAR_TOKEN"):
+            key = base64.b64encode(f"{os.environ['SONAR_TOKEN']}:".encode()).decode()
+            request.add_header("Authorization", f"Basic {key}")
+        with urllib.request.urlopen(request, timeout=30) as response:
             return quality_gate(json.load(response))
     return ""
 
