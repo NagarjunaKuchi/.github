@@ -302,6 +302,7 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
+      issues: read
       pull-requests: write
     env:
       MODEL: qwen2.5-coder:7b
